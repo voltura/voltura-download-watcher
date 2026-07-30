@@ -82,6 +82,8 @@ public partial class MainWindow : System.Windows.Window, System.ComponentModel.I
     private readonly System.Collections.Generic.List<(System.DateTime OccurredAt, string FileName)> _recentDownloads = new();
     private long _nextSortPinOrder = System.DateTime.UtcNow.Ticks;
     private FilterMode _activeFilter = FilterMode.All;
+    private WindowTuckState _tuckState = WindowTuckState.Expanded;
+    private string? _tuckMonitorDeviceName;
 
     public bool StartMinimized => _startMinimized && !_isScreenshotMode;
 
@@ -118,6 +120,7 @@ public partial class MainWindow : System.Windows.Window, System.ComponentModel.I
         _updateAvailable = ReleaseUpdateChecker.IsNewer(_latestReleaseVersion, GetDisplayVersion());
         ApplySort();
         UpdateMuteIcon();
+        UpdateSideTuckVisual();
         _sparkSoundPath = System.IO.Path.Combine(
             System.AppContext.BaseDirectory,
             "Assets",
@@ -191,6 +194,19 @@ public partial class MainWindow : System.Windows.Window, System.ComponentModel.I
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(System.IntPtr hWnd);
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct NativeRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(System.IntPtr windowHandle, out NativeRect rect);
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
@@ -651,7 +667,7 @@ public partial class MainWindow : System.Windows.Window, System.ComponentModel.I
         if (outcome is DownloadNotificationActionOutcome.Succeeded)
         {
             _actionFeedbackWindow ??= new ActionFeedbackWindow();
-            var anchorWindow = IsVisible && WindowState is not System.Windows.WindowState.Minimized
+            var anchorWindow = !IsEffectivelyMinimized()
                 ? this
                 : null;
             _actionFeedbackWindow.ShowFeedback(actionText, entry.FileName, anchorWindow);
@@ -987,7 +1003,7 @@ public partial class MainWindow : System.Windows.Window, System.ComponentModel.I
     private System.Windows.Window? GetFileOperationDialogOwner() =>
         _downloadNotificationWindow?.IsVisible is true
             ? _downloadNotificationWindow
-            : IsVisible
+            : !IsEffectivelyMinimized()
                 ? this
                 : null;
 
@@ -1042,8 +1058,22 @@ public partial class MainWindow : System.Windows.Window, System.ComponentModel.I
 
     public void ShowFromTray()
     {
-        ActivityLog.WriteInteraction("show-from-tray", string.Empty, 0);
+        _ = ShowFromTrayAsync(logTrayInteraction: true);
+    }
+
+    private async System.Threading.Tasks.Task ShowFromTrayAsync(bool logTrayInteraction)
+    {
+        if (logTrayInteraction)
+        {
+            ActivityLog.WriteInteraction("show-from-tray", string.Empty, 0);
+        }
+
         _downloadNotificationWindow?.Dismiss();
+        if (_tuckState is WindowTuckState.Tucking or WindowTuckState.Restoring)
+        {
+            return;
+        }
+
         ShowInTaskbar = false;
         if (!IsVisible)
         {
@@ -1052,6 +1082,11 @@ public partial class MainWindow : System.Windows.Window, System.ComponentModel.I
 
         WindowState = System.Windows.WindowState.Normal;
         Topmost = true;
+        if (_tuckState == WindowTuckState.Tucked)
+        {
+            await RestoreFromScreenEdgeAsync();
+        }
+
         EnforceTopmost();
         Activate();
 
@@ -1165,6 +1200,173 @@ public partial class MainWindow : System.Windows.Window, System.ComponentModel.I
             0,
             SetWindowPosNoActivate | SetWindowPosNoSize | SetWindowPosNoZOrder);
     }
+
+    private bool IsEffectivelyMinimized() =>
+        ScreenEdgeTuckPolicy.IsMinimizedEquivalent(
+            IsVisible,
+            WindowState == System.Windows.WindowState.Minimized,
+            _tuckState);
+
+    private async void SideTuckButton_Click(object sender, System.Windows.RoutedEventArgs e)
+    {
+        if (ScreenEdgeTuckPolicy.CanStartTuck(_tuckState))
+        {
+            ActivityLog.WriteInteraction("screen-edge-tuck", string.Empty, 0);
+            await TuckToScreenEdgeAsync();
+        }
+        else if (ScreenEdgeTuckPolicy.CanStartRestore(_tuckState))
+        {
+            ActivityLog.WriteInteraction("screen-edge-restore", string.Empty, 0);
+            await ShowFromTrayAsync(logTrayInteraction: false);
+        }
+    }
+
+    private async System.Threading.Tasks.Task TuckToScreenEdgeAsync()
+    {
+        if (!ScreenEdgeTuckPolicy.CanStartTuck(_tuckState))
+        {
+            return;
+        }
+
+        var handle = new System.Windows.Interop.WindowInteropHelper(this).EnsureHandle();
+        if (!GetWindowRect(handle, out var rect))
+        {
+            return;
+        }
+
+        var screen = System.Windows.Forms.Screen.FromHandle(handle);
+        _tuckMonitorDeviceName = screen.DeviceName;
+        var workArea = ToNativeBounds(screen.WorkingArea);
+        var windowHeight = rect.Bottom - rect.Top;
+        var dpiScale = System.Math.Max(1, GetDpiForWindow(handle)) / 96.0;
+        var target = ScreenEdgeTuckPolicy.GetTuckedPosition(
+            workArea,
+            windowHeight,
+            ScreenEdgeTuckPolicy.GetTabWidthPixels(dpiScale));
+
+        _downloadNotificationWindow?.Dismiss();
+        _tuckState = WindowTuckState.Tucking;
+        UpdateSideTuckVisual();
+        await AnimateWindowPositionAsync(
+            handle,
+            new NativePoint(rect.Left, rect.Top),
+            target);
+
+        GlowBorder.Opacity = 0;
+        GlowBorder.IsHitTestVisible = false;
+        _tuckState = WindowTuckState.Tucked;
+        UpdateSideTuckVisual();
+    }
+
+    private async System.Threading.Tasks.Task RestoreFromScreenEdgeAsync()
+    {
+        if (!ScreenEdgeTuckPolicy.CanStartRestore(_tuckState))
+        {
+            return;
+        }
+
+        var handle = new System.Windows.Interop.WindowInteropHelper(this).EnsureHandle();
+        if (!GetWindowRect(handle, out var rect))
+        {
+            return;
+        }
+
+        var monitors = System.Windows.Forms.Screen.AllScreens
+            .Select(screen => new MonitorWorkArea(
+                screen.DeviceName,
+                ToNativeBounds(screen.WorkingArea),
+                screen.Primary))
+            .ToArray();
+        var selectedMonitor = ScreenEdgeTuckPolicy.SelectMonitor(
+            _tuckMonitorDeviceName,
+            monitors,
+            new NativeBounds(
+                rect.Left,
+                rect.Top,
+                rect.Right - rect.Left,
+                rect.Bottom - rect.Top));
+        _tuckMonitorDeviceName = selectedMonitor.DeviceName;
+        var target = ScreenEdgeTuckPolicy.GetExpandedPosition(
+            selectedMonitor.Bounds,
+            rect.Right - rect.Left,
+            rect.Bottom - rect.Top);
+
+        _tuckState = WindowTuckState.Restoring;
+        GlowBorder.Opacity = 1;
+        GlowBorder.IsHitTestVisible = true;
+        UpdateSideTuckVisual();
+        await AnimateWindowPositionAsync(
+            handle,
+            new NativePoint(rect.Left, rect.Top),
+            target);
+
+        _tuckState = WindowTuckState.Expanded;
+        UpdateSideTuckVisual();
+    }
+
+    private System.Threading.Tasks.Task AnimateWindowPositionAsync(
+        System.IntPtr handle,
+        NativePoint start,
+        NativePoint target)
+    {
+        var completion = new System.Threading.Tasks.TaskCompletionSource(
+            System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        var timer = new System.Windows.Threading.DispatcherTimer(
+            System.Windows.Threading.DispatcherPriority.Render,
+            Dispatcher)
+        {
+            Interval = System.TimeSpan.FromMilliseconds(15)
+        };
+
+        timer.Tick += Tick;
+        timer.Start();
+        return completion.Task;
+
+        void Tick(object? sender, System.EventArgs args)
+        {
+            var progress = stopwatch.Elapsed.TotalMilliseconds /
+                ScreenEdgeTuckPolicy.AnimationDurationMilliseconds;
+            var eased = ScreenEdgeTuckPolicy.EaseInOutCubic(progress);
+            var x = (int)System.Math.Round(start.X + ((target.X - start.X) * eased));
+            var y = (int)System.Math.Round(start.Y + ((target.Y - start.Y) * eased));
+            SetWindowPos(
+                handle,
+                new System.IntPtr(-1),
+                x,
+                y,
+                0,
+                0,
+                SetWindowPosNoSize | SetWindowPosNoActivate);
+
+            if (progress < 1)
+            {
+                return;
+            }
+
+            timer.Stop();
+            timer.Tick -= Tick;
+            completion.TrySetResult();
+        }
+    }
+
+    private void UpdateSideTuckVisual()
+    {
+        var restoreVisual = _tuckState is WindowTuckState.Tucked or WindowTuckState.Restoring;
+        var label = restoreVisual ? "Restore window" : "Tuck to screen edge";
+        SideTuckButton.ToolTip = label;
+        SideTuckButton.SetValue(System.Windows.Automation.AutomationProperties.NameProperty, label);
+        SideTuckButton.IsEnabled = _tuckState is WindowTuckState.Expanded or WindowTuckState.Tucked;
+        MainWindowChrome.ResizeBorderThickness = ScreenEdgeTuckPolicy.ShouldAllowResize(_tuckState)
+            ? new System.Windows.Thickness(6)
+            : new System.Windows.Thickness(0);
+        SideTuckChevron.RenderTransform = new System.Windows.Media.ScaleTransform(
+            restoreVisual ? -1 : 1,
+            1);
+    }
+
+    private static NativeBounds ToNativeBounds(System.Drawing.Rectangle rectangle) =>
+        new(rectangle.Left, rectangle.Top, rectangle.Width, rectangle.Height);
 
     private void SetupTrayIcon()
     {
@@ -1456,7 +1658,7 @@ public partial class MainWindow : System.Windows.Window, System.ComponentModel.I
             var dialog = new DownloadNotificationDurationDialog(
                 _downloadNotificationDurationSeconds,
                 System.Windows.Forms.Cursor.Position);
-            if (IsVisible && WindowState is not System.Windows.WindowState.Minimized)
+            if (!IsEffectivelyMinimized())
             {
                 dialog.Owner = this;
             }
@@ -1622,7 +1824,7 @@ public partial class MainWindow : System.Windows.Window, System.ComponentModel.I
     }
 
     private bool IsMainWindowVisibleOnScreen() =>
-        IsVisible && WindowState is not System.Windows.WindowState.Minimized;
+        !IsEffectivelyMinimized();
 
     private void PromoteTrayDropDownWhenOpened(System.Windows.Forms.ToolStripDropDown dropDown) =>
         dropDown.Opened += (_, _) => Dispatcher.Invoke(() => PromoteTrayDropDown(dropDown));
@@ -1705,7 +1907,7 @@ public partial class MainWindow : System.Windows.Window, System.ComponentModel.I
             runningVersion,
             _latestReleaseVersion,
             invocationPoint ?? System.Windows.Forms.Cursor.Position);
-        if (IsVisible)
+        if (!IsEffectivelyMinimized())
         {
             dialog.Owner = this;
         }
@@ -2481,7 +2683,7 @@ public partial class MainWindow : System.Windows.Window, System.ComponentModel.I
         PlaySpark();
 
         if (_downloadNotificationDurationSeconds == DownloadNotificationDurationPolicy.Off
-            || (IsVisible && WindowState is not System.Windows.WindowState.Minimized))
+            || !IsEffectivelyMinimized())
         {
             return;
         }

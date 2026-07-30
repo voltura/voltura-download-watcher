@@ -1,3 +1,7 @@
+## v0.1.9
+
+- Adds a tapered screen-edge tab that smoothly tucks the download panel aside while keeping download notifications available.
+
 ## v0.1.8
 
 - Adds an Open file shortcut to the main download actions and completion notification.

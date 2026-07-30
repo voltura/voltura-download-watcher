@@ -8,9 +8,9 @@
         mc:Ignorable="d"
         Title="Voltura Download Watcher"
         Icon="Assets/voltura-download-watcher.ico"
-        Width="240"
+        Width="268"
         Height="340"
-        MinWidth="222"
+        MinWidth="250"
         MinHeight="130"
         WindowStyle="None"
         ResizeMode="CanResize"
@@ -23,7 +23,8 @@
         Closing="Window_Closing"
         Loaded="Window_Loaded">
     <shell:WindowChrome.WindowChrome>
-        <shell:WindowChrome CaptionHeight="0"
+        <shell:WindowChrome x:Name="MainWindowChrome"
+                            CaptionHeight="0"
                             ResizeBorderThickness="6"
                             GlassFrameThickness="0"
                             CornerRadius="0" />
@@ -210,14 +211,90 @@
                 </DataTrigger>
             </Style.Triggers>
         </Style>
+
+        <Style x:Key="SideTuckButton" TargetType="Button">
+            <Setter Property="Width" Value="28" />
+            <Setter Property="Height" Value="64" />
+            <Setter Property="Padding" Value="5" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Foreground" Value="#7CFF9A" />
+            <Setter Property="BorderBrush" Value="#A85CD77A" />
+            <Setter Property="ToolTipService.InitialShowDelay" Value="60" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid x:Name="Shell">
+                            <Path x:Name="TabFill"
+                                  Panel.ZIndex="1"
+                                  Data="M29,0 L29,64 L7,55.5 Q0.5,53 0.5,46 L0.5,18 Q0.5,11 7,8.5 Z"
+                                  Fill="{TemplateBinding Background}"
+                                  Stretch="None" />
+                            <Path x:Name="TabOutline"
+                                  Panel.ZIndex="2"
+                                  Data="M27.5,0.5 L7,8.5 Q0.5,11 0.5,18 L0.5,46 Q0.5,53 7,55.5 L27.5,63.5"
+                                  Fill="Transparent"
+                                  Stroke="{TemplateBinding BorderBrush}"
+                                  StrokeThickness="1"
+                                  StrokeLineJoin="Round"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  Stretch="None" />
+                            <ContentPresenter Panel.ZIndex="3"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="TabOutline" Property="Stroke" Value="#FF7CFF9A" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Shell" Property="Opacity" Value="0.6" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Shell" Property="Opacity" Value="0.65" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
 
-    <Border x:Name="GlowBorder"
-            Style="{StaticResource PanelShell}"
-            PreviewMouseLeftButtonDown="Panel_MouseLeftButtonDown"
-            CornerRadius="0"
-            BorderThickness="1"
-            >
+    <Grid Background="Transparent">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="28" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <Button x:Name="SideTuckButton"
+                Grid.Column="0"
+                VerticalAlignment="Center"
+                Panel.ZIndex="2"
+                Style="{StaticResource SideTuckButton}"
+                Background="{Binding ElementName=GlowBorder, Path=Background}"
+                Click="SideTuckButton_Click"
+                ToolTip="Tuck to screen edge"
+                AutomationProperties.Name="Tuck to screen edge">
+            <Path x:Name="SideTuckChevron"
+                  Data="M4,3 L10,10 L4,17 M10,3 L16,10 L10,17"
+                  Stroke="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}"
+                  StrokeThickness="1.7"
+                  StrokeStartLineCap="Round"
+                  StrokeEndLineCap="Round"
+                  StrokeLineJoin="Round"
+                  Width="16"
+                  Height="20"
+                  Stretch="Uniform"
+                  RenderTransformOrigin="0.5,0.5" />
+        </Button>
+
+        <Border x:Name="GlowBorder"
+                Grid.Column="1"
+                Style="{StaticResource PanelShell}"
+                PreviewMouseLeftButtonDown="Panel_MouseLeftButtonDown"
+                CornerRadius="0"
+                BorderThickness="1">
         <Grid Margin="8">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
@@ -917,5 +994,15 @@
                 </Grid>
             </Border>
         </Grid>
-    </Border>
+        </Border>
+
+        <Border Grid.Column="1"
+                Width="2"
+                Height="62"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Center"
+                Panel.ZIndex="1"
+                IsHitTestVisible="False"
+                Background="{Binding ElementName=SideTuckButton, Path=Background}" />
+    </Grid>
 </Window>
