@@ -273,6 +273,7 @@
                 Panel.ZIndex="2"
                 Style="{StaticResource SideTuckButton}"
                 Background="{Binding ElementName=GlowBorder, Path=Background}"
+                BorderBrush="{Binding ElementName=GlowBorder, Path=BorderBrush}"
                 Click="SideTuckButton_Click"
                 ToolTip="Tuck to screen edge"
                 AutomationProperties.Name="Tuck to screen edge">

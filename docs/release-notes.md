@@ -1,5 +1,6 @@
 ## v0.1.9
 
+- Keeps the inactive screen-edge tab border matched to the main download panel.
 - Adds a tapered screen-edge tab that smoothly tucks the download panel aside while keeping download notifications available.
 
 ## v0.1.8
