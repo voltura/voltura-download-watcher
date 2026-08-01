@@ -1,3 +1,7 @@
+## v0.2.0
+
+- UI fixes
+
 ## v0.1.9
 
 - Keeps the inactive screen-edge tab border matched to the main download panel.
