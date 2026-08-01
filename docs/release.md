@@ -20,13 +20,13 @@ The release command refuses to change the project version if the target section 
 ## One-command release
 
 ```powershell
-.\scripts\release-local.ps1
+.\scripts\release-full.ps1
 ```
 
 The default command advances the existing odometer version, for example `0.1.9` to `0.2.0`. An explicit stable version is also supported:
 
 ```powershell
-.\scripts\release-local.ps1 -Version 0.2.0
+.\scripts\release-full.ps1 -Version 0.2.0
 ```
 
 The command validates its environment, regenerates all branding including the safe screenshot, runs release-tool and .NET tests, builds both installers, commits and pushes the version, rebuilds from the final commit, audits a draft release, and publishes it as Latest. A matching pending version or draft is resumed automatically after an interrupted attempt.

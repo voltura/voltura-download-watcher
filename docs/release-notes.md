@@ -1,6 +1,7 @@
 ## v0.2.0
 
 - UI fixes
+- Hardens the compact installer by verifying the Microsoft .NET Desktop Runtime before installation.
 
 ## v0.1.9
 

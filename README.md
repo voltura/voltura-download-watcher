@@ -80,10 +80,10 @@ dotnet test .\VolturaDownloadWatcher.Tests\VolturaDownloadWatcher.Tests.csproj -
 .\scripts\package-win.ps1
 
 # Complete local release: bump, test, build, push, upload, and publish as Latest
-.\scripts\release-local.ps1
+.\scripts\release-full.ps1
 
 # Release an explicit stable version instead of the automatic odometer bump
-.\scripts\release-local.ps1 -Version 0.2.0
+.\scripts\release-full.ps1 -Version 0.2.0
 ```
 
 The local release command requires a clean `main` branch, .NET 10, NSIS, Git, and an authenticated GitHub CLI. It regenerates the privacy-safe screenshot and branding, runs tests, builds both installers, commits and pushes the version, audits a draft, and publishes it as Latest. If publication is interrupted after the release commit or draft is created, rerun the same command to resume that version rather than bumping again.

@@ -8,6 +8,11 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+$runtimeInvariant = "win-x64"
+if ($Runtime -cne $runtimeInvariant) {
+    throw "Runtime '$Runtime' is not supported. Voltura Download Watcher installers require $runtimeInvariant."
+}
+
 $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
 $projectPath = Join-Path $repoRoot "VolturaDownloadWatcher\VolturaDownloadWatcher.csproj"
 $projectXml = [xml][System.IO.File]::ReadAllText($projectPath)
@@ -28,7 +33,7 @@ foreach ($part in @($versionCore -split '\.')) {
 }
 $versionQuad = "$versionCore.0"
 
-$publishRoot = Join-Path $repoRoot "artifacts\publish"
+$publishRoot = [System.IO.Path]::GetFullPath((Join-Path $repoRoot "artifacts\publish"))
 $fullPublishDir = Join-Path $publishRoot "VolturaDownloadWatcher-$Runtime-full"
 $smallPublishDir = Join-Path $publishRoot "VolturaDownloadWatcher-$Runtime-framework-dependent"
 $fullInstallerPath = Join-Path $publishRoot "VolturaDownloadWatcher-Setup-$Version-$Runtime-full.exe"
@@ -36,6 +41,10 @@ $smallInstallerPath = Join-Path $publishRoot "VolturaDownloadWatcher-Setup-$Vers
 $installerScript = Join-Path $repoRoot "installer\VolturaDownloadWatcher.nsi"
 
 [System.IO.Directory]::CreateDirectory($publishRoot) | Out-Null
+
+if (-not $publishRoot.StartsWith($repoRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+    throw "Publish root escaped the project directory: $publishRoot"
+}
 
 & (Join-Path $PSScriptRoot "generate-icon.ps1")
 & (Join-Path $PSScriptRoot "generate-installer-images.ps1")
@@ -99,6 +108,10 @@ function Invoke-InstallerBuild {
         [switch]$FrameworkDependent
     )
 
+    $resolvedPublishDirectory = [System.IO.Path]::GetFullPath($PublishDirectory)
+    if (-not $resolvedPublishDirectory.StartsWith($publishRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Publish directory escaped the publish root: $resolvedPublishDirectory"
+    }
     $installedBytes = (Get-ChildItem -LiteralPath $PublishDirectory -Recurse -File | Measure-Object Length -Sum).Sum
     $installedSizeKb = [int][math]::Ceiling($installedBytes / 1KB)
     if (Test-Path -LiteralPath $OutputPath) {
@@ -106,6 +119,7 @@ function Invoke-InstallerBuild {
     }
 
     $arguments = @(
+        "/WX",
         "/DAPP_VERSION=$Version",
         "/DAPP_VERSION_QUAD=$versionQuad",
         "/DAPP_ESTIMATED_SIZE_KB=$installedSizeKb",
