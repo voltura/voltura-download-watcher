@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
-    [string]$Version
+    [string]$Version,
+    [string]$SigningConfig
 )
 
 Set-StrictMode -Version Latest
@@ -22,6 +23,7 @@ $releaseStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 $stepStopwatch = [System.Diagnostics.Stopwatch]::new()
 
 Import-Module (Join-Path $PSScriptRoot "ReleaseTools.psm1") -Force
+Import-Module (Join-Path $PSScriptRoot "CodeSigning.psm1") -Force
 
 function Format-ReleaseDuration
 {
@@ -209,7 +211,7 @@ function Invoke-ReleasePackaging
     {
         try
         {
-            & (Join-Path $PSScriptRoot "package-win.ps1") -Version $ReleaseVersion -Runtime $runtime
+            & (Join-Path $PSScriptRoot "package-win.ps1") -Version $ReleaseVersion -Runtime $runtime -SigningConfig $SigningConfig
             return
         }
         catch
@@ -255,6 +257,7 @@ try
     {
         throw ".NET 10 SDK was not found."
     }
+    $signing = Get-VolturaSigningConfiguration -Path $SigningConfig
 
     $initialStatus = @(git status --porcelain=v1 --untracked-files=all)
     if ($LASTEXITCODE -ne 0 -or $initialStatus.Count -gt 0)
@@ -324,7 +327,6 @@ try
         $latestVersion = $null
         Write-Host "No published release exists; preparing the first release."
     }
-    $latestVersion = $latestTag.Substring(1)
     $currentVersion = Get-ProjectVersion
     $currentTag = "v$currentVersion"
     $currentRelease = Get-ReleaseIfPresent -Tag $currentTag
@@ -387,7 +389,7 @@ try
 
     Start-ReleaseStep `
         -Title "Testing and creating installation packages" `
-        -Detail "Running the release test suite and building both warning-free Windows installers."
+        -Detail "Running the release test suite and building both signed Windows installers."
     Invoke-Checked dotnet test ".\VolturaDownloadWatcher.Tests\VolturaDownloadWatcher.Tests.csproj" --configuration Release
     & dotnet build-server shutdown | Out-Host
     Start-Sleep -Milliseconds 800
@@ -427,6 +429,8 @@ try
     $fullInstaller = Join-Path $publishRoot "VolturaDownloadWatcher-Setup-$targetVersion-$runtime-full.exe"
     Assert-Installer -Path $smallInstaller -ExpectedVersion $targetVersion -MinimumBytes 500000
     Assert-Installer -Path $fullInstaller -ExpectedVersion $targetVersion -MinimumBytes 10000000
+    Assert-VolturaExecutableSignature -Path $smallInstaller -Signing $signing
+    Assert-VolturaExecutableSignature -Path $fullInstaller -Signing $signing
     foreach ($publishDirectory in @(
         (Join-Path $publishRoot "VolturaDownloadWatcher-$runtime-framework-dependent"),
         (Join-Path $publishRoot "VolturaDownloadWatcher-$runtime-full")))
@@ -440,6 +444,10 @@ try
 
     $smallHash = (Get-FileHash -LiteralPath $smallInstaller -Algorithm SHA256).Hash.ToLowerInvariant()
     $fullHash = (Get-FileHash -LiteralPath $fullInstaller -Algorithm SHA256).Hash.ToLowerInvariant()
+    $expectedAssets = @{
+        [System.IO.Path]::GetFileName($smallInstaller) = @{ Size = (Get-Item -LiteralPath $smallInstaller).Length; Digest = "sha256:$smallHash" }
+        [System.IO.Path]::GetFileName($fullInstaller) = @{ Size = (Get-Item -LiteralPath $fullInstaller).Length; Digest = "sha256:$fullHash" }
+    }
     $bodyPath = Join-Path $publishRoot "release-notes-$targetTag.md"
     $body = @"
 ## What's new
@@ -453,7 +461,12 @@ $releaseNotes
 
 ## Installation note
 
-Windows may display an unsigned-publisher or Microsoft Defender SmartScreen warning because these freeware binaries are not code-signed. Download installers only from this official release page.
+Both installers and the app they install have timestamped Authenticode signatures. Windows may still display a Microsoft Defender SmartScreen warning.
+
+## SHA-256 checksums
+
+- Compact installer ``$smallHash``
+- Offline installer ``$fullHash``
 
 Voltura Download Watcher is free software from Voltura AB. Optional support is available through [Ko-fi](https://ko-fi.com/voltura) or [PayPal](https://www.paypal.me/voltura).
 
@@ -501,11 +514,8 @@ $(if ([string]::IsNullOrWhiteSpace($latestTag)) { "**Source:** https://github.co
     {
         throw "Draft release audit failed for '$targetTag'."
     }
-    $expectedAssetNames = @(
-        [System.IO.Path]::GetFileName($smallInstaller),
-        [System.IO.Path]::GetFileName($fullInstaller))
     $actualAssetNames = @($draft.assets | ForEach-Object { $_.name } | Sort-Object)
-    $expectedAssetKey = ($expectedAssetNames | Sort-Object) -join '|'
+    $expectedAssetKey = ($expectedAssets.Keys | Sort-Object) -join '|'
     $actualAssetKey = $actualAssetNames -join '|'
     if ($expectedAssetKey -ne $actualAssetKey)
     {
@@ -513,9 +523,10 @@ $(if ([string]::IsNullOrWhiteSpace($latestTag)) { "**Source:** https://github.co
     }
     foreach ($asset in $draft.assets)
     {
-        if ($asset.size -le 0 -or [string]::IsNullOrWhiteSpace($asset.digest))
+        $expected = $expectedAssets[$asset.name]
+        if ($asset.size -ne $expected.Size -or $asset.digest -ne $expected.Digest)
         {
-            throw "Release asset '$($asset.name)' has invalid size or digest metadata."
+            throw "Release asset '$($asset.name)' does not match the signed local installer size and SHA-256 digest."
         }
     }
 

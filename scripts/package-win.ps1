@@ -2,7 +2,9 @@
 param(
     [string]$Version,
     [string]$Runtime = "win-x64",
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [string]$SigningConfig,
+    [switch]$Unsigned
 )
 
 Set-StrictMode -Version Latest
@@ -32,6 +34,14 @@ foreach ($part in @($versionCore -split '\.')) {
     }
 }
 $versionQuad = "$versionCore.0"
+
+if ($Unsigned -and $SigningConfig) {
+    throw "-Unsigned cannot be combined with -SigningConfig."
+}
+$signing = if (-not $Unsigned) {
+    Import-Module (Join-Path $PSScriptRoot "CodeSigning.psm1")
+    Get-VolturaSigningConfiguration -Path $SigningConfig
+}
 
 $publishRoot = [System.IO.Path]::GetFullPath((Join-Path $repoRoot "artifacts\publish"))
 $fullPublishDir = Join-Path $publishRoot "VolturaDownloadWatcher-$Runtime-full"
@@ -87,6 +97,12 @@ foreach ($directory in @($fullPublishDir, $smallPublishDir)) {
     if (-not (Test-Path -LiteralPath $publishedExecutable -PathType Leaf)) {
         throw "Expected published executable was not found: $publishedExecutable"
     }
+    if ($signing) {
+        Set-VolturaExecutableSignature -Path $publishedExecutable -Signing $signing
+    }
+    elseif ((Get-AuthenticodeSignature -LiteralPath $publishedExecutable).Status -ne 'NotSigned') {
+        throw "Unsigned packaging needs a fresh unsigned application build. Rerun without -SkipBuild."
+    }
 }
 
 $makensis = Get-Command makensis -ErrorAction SilentlyContinue
@@ -114,10 +130,6 @@ function Invoke-InstallerBuild {
     }
     $installedBytes = (Get-ChildItem -LiteralPath $PublishDirectory -Recurse -File | Measure-Object Length -Sum).Sum
     $installedSizeKb = [int][math]::Ceiling($installedBytes / 1KB)
-    if (Test-Path -LiteralPath $OutputPath) {
-        Remove-Item -LiteralPath $OutputPath -Force
-    }
-
     $arguments = @(
         "/WX",
         "/DAPP_VERSION=$Version",
@@ -140,8 +152,30 @@ function Invoke-InstallerBuild {
     }
 }
 
-Invoke-InstallerBuild -PublishDirectory $fullPublishDir -OutputPath $fullInstallerPath
-Invoke-InstallerBuild -PublishDirectory $smallPublishDir -OutputPath $smallInstallerPath -FrameworkDependent
+$stagingDirectory = Join-Path $publishRoot ('.installer-build-' + [guid]::NewGuid().ToString('N'))
+[System.IO.Directory]::CreateDirectory($stagingDirectory) | Out-Null
+$stagedFull = Join-Path $stagingDirectory (Split-Path -Leaf $fullInstallerPath)
+$stagedSmall = Join-Path $stagingDirectory (Split-Path -Leaf $smallInstallerPath)
+try {
+    Invoke-InstallerBuild -PublishDirectory $fullPublishDir -OutputPath $stagedFull
+    Invoke-InstallerBuild -PublishDirectory $smallPublishDir -OutputPath $stagedSmall -FrameworkDependent
+
+    if ($signing) {
+        Set-VolturaExecutableSignature -Path $stagedFull -Signing $signing
+        Set-VolturaExecutableSignature -Path $stagedSmall -Signing $signing
+    }
+
+    Move-Item -LiteralPath $stagedFull -Destination $fullInstallerPath -Force
+    Move-Item -LiteralPath $stagedSmall -Destination $smallInstallerPath -Force
+}
+finally {
+    foreach ($stagedInstaller in @($stagedFull, $stagedSmall)) {
+        if (Test-Path -LiteralPath $stagedInstaller) {
+            Remove-Item -LiteralPath $stagedInstaller -Force
+        }
+    }
+    [System.IO.Directory]::Delete($stagingDirectory)
+}
 
 Write-Host "Created full installer: $fullInstallerPath"
 Write-Host "Created small installer: $smallInstallerPath"

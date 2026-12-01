@@ -1,3 +1,7 @@
+## v0.2.1
+
+- Both Windows installers and the app they install are signed by Voltura AB.
+
 ## v0.2.0
 
 - UI fixes
